@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - Stone Paper Scissors</title>
+    
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="theme-dark flex-center">
+
+    <main class="auth-container glass-card glow-effect">
+        
+        <div class="auth-tabs">
+            <button id="tab-login" class="tab-btn active">Login</button>
+            <button id="tab-signup" class="tab-btn">Sign Up</button>
+        </div>
+
+        <h2 id="auth-title" class="text-gradient">Welcome Back</h2>
+        
+        <div id="auth-message" class="message-box hidden"></div>
+
+        <form id="auth-form" class="auth-form">
+            
+            <div class="input-group hidden" id="name-group">
+                <i class="fa-solid fa-user"></i>
+                <input type="text" id="user-name" placeholder="Display Name">
+            </div>
+
+            <div class="input-group">
+                <i class="fa-solid fa-envelope"></i>
+                <input type="email" id="user-email" placeholder="Email Address" required>
+            </div>
+            
+            <div class="input-group">
+                <i class="fa-solid fa-lock"></i>
+                <input type="password" id="user-password" placeholder="Password" required minlength="6">
+            </div>
+
+            <button type="submit" id="btn-auth-submit" class="btn btn-neon btn-neon-blue w-100">
+                Login
+            </button>
+        </form>
+
+        <div class="divider">
+            <span>OR</span>
+        </div>
+
+        <div class="social-login">
+            <button id="btn-google" class="btn btn-social btn-google w-100">
+                <i class="fa-brands fa-google"></i> Continue with Google
+            </button>
+        </div>
+
+        <div class="back-link">
+            <a href="index.html" class="text-muted">
+                <i class="fa-solid fa-arrow-left"></i> Back to Main Menu
+            </a>
+        </div>
+
+    </main>
+
+    <script type="module" src="js/auth.js"></script>
+</body>
+</html>
