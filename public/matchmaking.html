@@ -11,36 +11,67 @@
 </head>
 <body class="theme-dark flex-center matchmaking-body">
 
-    <main class="glass-card glow-effect matchmaking-container text-center">
-        
-        <div class="radar-container">
-            <div class="radar-center avatar">
-                <img id="player-avatar" src="assets/images/default-avatar.png" alt="You" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-                <i class="fa-solid fa-user-astronaut avatar-fallback" style="display:none;"></i>
-            </div>
-            
-            <div class="pulse-ring ring-1"></div>
-            <div class="pulse-ring ring-2"></div>
-            <div class="pulse-ring ring-3"></div>
-        </div>
+    <main class="glass-card glow-effect matchmaking-container">
+        <h2 class="text-gradient text-center">Match Setup</h2>
+        <p class="text-muted text-center" id="setup-subtitle">Create a private match and share your invite link.</p>
 
-        <div class="matchmaking-status mt-4">
-            <h2 id="match-status-text" class="text-gradient pulsing-text">Searching for opponent...</h2>
-            <p id="match-timer" class="text-muted">Elapsed time: <span id="time-elapsed">0:00</span></p>
-        </div>
+        <section id="host-setup-view">
+            <form id="match-setup-form" class="auth-form">
+                <div class="input-group">
+                    <i class="fa-solid fa-signature"></i>
+                    <input id="match-name" type="text" maxlength="60" placeholder="Match Name" required>
+                </div>
+
+                <div class="input-group">
+                    <i class="fa-solid fa-list-ol"></i>
+                    <select id="match-rounds" class="glass-select" required>
+                        <option value="3">Best of 3</option>
+                        <option value="5" selected>Best of 5</option>
+                        <option value="10">Best of 10</option>
+                    </select>
+                </div>
+
+                <div class="input-group">
+                    <i class="fa-solid fa-money-bill-wave"></i>
+                    <input id="match-amount" type="text" maxlength="30" placeholder="Match Amount (optional)">
+                </div>
+
+                <button type="submit" id="btn-create-match" class="btn btn-neon btn-neon-green w-100">
+                    <i class="fa-solid fa-plus"></i> Create Match
+                </button>
+            </form>
+        </section>
+
+        <section id="invite-view" class="hidden mt-4">
+            <h3 class="text-center">Invite Link</h3>
+            <div class="input-group">
+                <i class="fa-solid fa-link"></i>
+                <input id="invite-link" type="text" readonly>
+            </div>
+            <button id="btn-copy-link" class="btn btn-neon btn-neon-blue w-100">
+                <i class="fa-solid fa-copy"></i> Copy Invite Link
+            </button>
+            <p id="waiting-status" class="text-center mt-4 pulsing-text">Waiting for second player...</p>
+        </section>
+
+        <section id="joiner-view" class="hidden mt-4 text-center">
+            <h3 class="text-gradient">Joining Match</h3>
+            <p id="joiner-status" class="pulsing-text">Connecting to room...</p>
+        </section>
+
+        <div id="setup-error" class="message-box text-neon-red hidden mt-4"></div>
 
         <div class="mt-4">
             <button id="btn-cancel-match" class="btn btn-outline btn-danger-hover w-100">
-                <i class="fa-solid fa-xmark"></i> Cancel Matchmaking
+                <i class="fa-solid fa-arrow-left"></i> Back to Menu
             </button>
         </div>
-
     </main>
 
     <script src="/socket.io/socket.io.js"></script>
     
     <script type="module" src="js/app.js"></script>
     
-    <script type="module" src="js/online.js"></script>
+    <script type="module" src="js/matchmaking.js"></script>
 </body>
 </html>

@@ -7,18 +7,43 @@
  * Automatically detects which page the user is on.
  */
 
-import { playSound } from './app.js';
+import {
+    playSound,
+    playBackgroundMusic,
+    playWinSound,
+    showNotification,
+    setupMusicSelector,
+    stopBackgroundMusic,
+    getMatchConfig,
+    addGameHistory
+} from './app.js';
 
 // Import the shared socket instance
 import socket from './socket.js';
+
+const CURRENT_MODE = localStorage.getItem('sps_mode');
+
+function getRoomId() {
+    const fromSession = sessionStorage.getItem('sps_room_id');
+    if (fromSession) return fromSession;
+
+    const params = new URLSearchParams(window.location.search);
+    return params.get('room') || params.get('roomId');
+}
 
 // --- STATE MANAGEMENT ---
 const GameState = {
     p1Score: 0,
     p2Score: 0,
     round: 1,
+    currentGame: 1,
+    totalMatches: 5,
+    matchName: 'Quick Match',
     isWaitingForServer: false,
-    roomId: sessionStorage.getItem('sps_room_id') || null
+    roomId: getRoomId(),
+    gameFinished: false,
+    historySaved: false,
+    playerName: ''
 };
 
 // --- ICONS MAPPING ---
@@ -32,13 +57,17 @@ const moveIcons = {
 // --- PAGE DETECTION ---
 // We check the DOM to see which logic to run
 const isMatchmakingPage = document.getElementById('match-status-text') !== null;
-const isGamePage = document.getElementById('p1-move-display') !== null && localStorage.getItem('sps_mode') === 'online';
+const isGamePage = document.getElementById('p1-move-display') !== null && (CURRENT_MODE === 'online' || CURRENT_MODE === 'match');
 
 document.addEventListener('DOMContentLoaded', () => {
-    if (isMatchmakingPage) {
+    if (isMatchmakingPage && CURRENT_MODE === 'online') {
         initMatchmaking();
     } else if (isGamePage) {
-        initOnlineGame();
+        if (CURRENT_MODE === 'match') {
+            initPrivateMatchGame();
+        } else {
+            initOnlineGame();
+        }
     }
 });
 
@@ -109,6 +138,14 @@ function initOnlineGame() {
         instructionText: document.getElementById('instruction-text')
     };
 
+    // Start Background Music
+    playBackgroundMusic();
+
+    // Setup Music Selector
+    setupMusicSelector();
+
+    applyMatchConfig(elements);
+
     // Update UI Badges
     document.getElementById('game-mode-badge').innerHTML = "🟢 Online Match";
     document.getElementById('p2-name').innerText = "Opponent";
@@ -170,6 +207,18 @@ function initOnlineGame() {
     // 6. Handle "Next Round" (Rematch)
     elements.btnNextRound.addEventListener('click', () => {
         playSound('click');
+
+        if (GameState.gameFinished) {
+            GameState.gameFinished = false;
+            GameState.historySaved = false;
+            GameState.p1Score = 0;
+            GameState.p2Score = 0;
+            GameState.currentGame = 1;
+            elements.p1Score.innerText = '0';
+            elements.p2Score.innerText = '0';
+            elements.btnNextRound.innerText = 'Next Game';
+        }
+
         elements.resultOverlay.classList.add('hidden');
         resetBoardUI(elements);
         
@@ -179,6 +228,7 @@ function initOnlineGame() {
 
     elements.btnQuit.addEventListener('click', () => {
         playSound('click');
+        stopBackgroundMusic();
         socket.emit('leave_match', { roomId: GameState.roomId });
         sessionStorage.removeItem('sps_room_id');
         window.location.href = 'index.html';
@@ -197,6 +247,7 @@ function showResultOverlay(result, opponentMove, elements) {
         title = "You Win! 🎉";
         GameState.p1Score++;
         playSound('win');
+        playWinSound('matchWin'); // Play special match win sound
         elements.roundResultText.style.color = "var(--neon-green)";
     } else if (result === 'lose') {
         title = "You Lose! 😢";
@@ -213,16 +264,43 @@ function showResultOverlay(result, opponentMove, elements) {
     elements.p1Score.innerText = GameState.p1Score;
     elements.p2Score.innerText = GameState.p2Score;
 
+    if (GameState.currentGame >= GameState.totalMatches) {
+        GameState.gameFinished = true;
+        title = GameState.p1Score > GameState.p2Score ? 'You Won The Match!' : GameState.p1Score < GameState.p2Score ? 'You Lost The Match' : 'Match Draw';
+        if (GameState.p1Score > GameState.p2Score) {
+            playWinSound('gameWin');
+            showNotification(`🎊 Match won: ${GameState.matchName}`, 'success');
+        } else {
+            showNotification(`Match finished: ${GameState.matchName}`, 'warning');
+        }
+
+        if (!GameState.historySaved) {
+            addGameHistory({
+                mode: 'Online',
+                matchName: GameState.matchName,
+                result: GameState.p1Score > GameState.p2Score ? 'Won' : GameState.p1Score < GameState.p2Score ? 'Lost' : 'Draw',
+                score: `${GameState.p1Score}-${GameState.p2Score}`,
+                totalMatches: GameState.totalMatches
+            });
+            GameState.historySaved = true;
+        }
+
+        elements.btnNextRound.innerText = 'Play Again';
+    }
+
     // Show Overlay
     elements.roundResultText.innerText = title;
-    elements.roundResultSubtext.innerText = `Opponent chose ${opponentMove.toUpperCase()}`;
+    const opponentScoreText = GameState.gameFinished
+        ? `${GameState.matchName} | Final: ${GameState.p1Score}-${GameState.p2Score}`
+        : `${GameState.matchName} | Opponent chose ${opponentMove.toUpperCase()}`;
+    elements.roundResultSubtext.innerText = opponentScoreText;
     elements.resultOverlay.classList.remove('hidden');
 }
 
 function resetBoardUI(elements) {
     GameState.isWaitingForServer = false;
-    GameState.round++;
-    elements.roundCounter.innerText = `Round ${GameState.round}`;
+    GameState.currentGame++;
+    elements.roundCounter.innerText = `Game ${Math.min(GameState.currentGame, GameState.totalMatches)}/${GameState.totalMatches}`;
     elements.instructionText.innerText = "Make Your Move";
     
     elements.p1Move.innerHTML = '<div class="waiting-pulse"></div>';
@@ -230,4 +308,233 @@ function resetBoardUI(elements) {
     
     elements.p1Move.classList.remove('pop-in');
     elements.p2Move.classList.remove('pop-in');
+}
+
+/**
+ * ========================================================
+ * 3. PRIVATE MATCH GAME SCREEN LOGIC
+ * ========================================================
+ */
+function initPrivateMatchGame() {
+    const elements = {
+        p1Score: document.getElementById('p1-score'),
+        p2Score: document.getElementById('p2-score'),
+        p1Move: document.getElementById('p1-move-display'),
+        p2Move: document.getElementById('p2-move-display'),
+        roundCounter: document.getElementById('round-counter'),
+        resultOverlay: document.getElementById('result-overlay'),
+        roundResultText: document.getElementById('round-result-text'),
+        roundResultSubtext: document.getElementById('round-result-subtext'),
+        btnNextRound: document.getElementById('btn-next-round'),
+        btnQuit: document.getElementById('btn-quit-match'),
+        moveButtons: document.querySelectorAll('.move-btn'),
+        instructionText: document.getElementById('instruction-text')
+    };
+
+    const role = sessionStorage.getItem('sps_role') || 'host';
+    const opponentRole = role === 'host' ? 'guest' : 'host';
+
+    // Start Background Music
+    playBackgroundMusic();
+
+    // Setup Music Selector
+    setupMusicSelector();
+
+    document.getElementById('game-mode-badge').innerHTML = '🟢 Match Play (Invite)';
+    document.getElementById('p2-name').innerText = 'Player 2';
+
+    if (!GameState.roomId) {
+        alert('Match room not found. Please use the invite link again.');
+        window.location.href = 'index.html';
+        return;
+    }
+
+    socket.emit('join_room', { roomId: GameState.roomId });
+
+    socket.on('room_joined', ({ roomId, role: serverRole, scores, round, config }) => {
+        sessionStorage.setItem('sps_room_id', roomId);
+        if (serverRole) {
+            sessionStorage.setItem('sps_role', serverRole);
+        }
+
+        if (scores) {
+            GameState.p1Score = scores.host;
+            GameState.p2Score = scores.guest;
+            elements.p1Score.innerText = GameState.p1Score;
+            elements.p2Score.innerText = GameState.p2Score;
+        }
+
+        if (round) {
+            GameState.round = round;
+            elements.roundCounter.innerText = `Round ${GameState.round}`;
+        }
+
+        if (config && config.matchName) {
+            elements.instructionText.innerText = `${config.matchName} - Make Your Move`;
+        }
+    });
+
+    socket.on('waiting_status', ({ playersConnected, maxPlayers }) => {
+        if (playersConnected < maxPlayers) {
+            elements.instructionText.innerText = 'Waiting for opponent to connect...';
+        }
+    });
+
+    socket.on('match_start', ({ scores, round, rematch }) => {
+        GameState.gameFinished = false;
+        GameState.isWaitingForServer = false;
+
+        if (scores) {
+            GameState.p1Score = scores.host;
+            GameState.p2Score = scores.guest;
+        }
+
+        if (round) {
+            GameState.round = round;
+        }
+
+        elements.p1Score.innerText = GameState.p1Score;
+        elements.p2Score.innerText = GameState.p2Score;
+        elements.roundCounter.innerText = `Round ${GameState.round}`;
+        elements.resultOverlay.classList.add('hidden');
+        elements.btnNextRound.innerText = 'Next Round';
+        elements.btnQuit.innerText = 'End Match';
+
+        resetBoardUI(elements);
+        elements.instructionText.innerText = rematch ? 'Rematch started! Make your move.' : 'Make Your Move';
+    });
+
+    elements.moveButtons.forEach((btn) => {
+        btn.addEventListener('click', (event) => {
+            if (GameState.isWaitingForServer || GameState.gameFinished) return;
+
+            const selectedMove = event.currentTarget.getAttribute('data-move');
+            GameState.isWaitingForServer = true;
+            playSound('click');
+
+            elements.p1Move.innerHTML = moveIcons[selectedMove];
+            elements.p1Move.classList.add('pop-in');
+            elements.instructionText.innerText = 'Move locked. Waiting for opponent...';
+
+            socket.emit('input_move', { roomId: GameState.roomId, move: selectedMove });
+        });
+    });
+
+    socket.on('opponent_locked', () => {
+        elements.p2Move.innerHTML = moveIcons.ready;
+    });
+
+    socket.on('round_result', (payload) => {
+        const myRole = sessionStorage.getItem('sps_role') || role;
+        const theirRole = myRole === 'host' ? 'guest' : 'host';
+
+        const myMove = payload.moves[myRole];
+        const theirMove = payload.moves[theirRole];
+        const myOutcome = payload.outcome[myRole];
+
+        GameState.p1Score = payload.scores.host;
+        GameState.p2Score = payload.scores.guest;
+        elements.p1Score.innerText = GameState.p1Score;
+        elements.p2Score.innerText = GameState.p2Score;
+
+        elements.p1Move.innerHTML = moveIcons[myMove];
+        elements.p2Move.innerHTML = moveIcons[theirMove];
+        elements.p1Move.classList.add('pop-in');
+        elements.p2Move.classList.add('pop-in');
+
+        showResultOverlay(myOutcome, theirMove, elements);
+
+        GameState.round = payload.round + 1;
+        GameState.isWaitingForServer = false;
+    });
+
+    socket.on('match_summary', (summary) => {
+        const myRole = sessionStorage.getItem('sps_role') || role;
+        let finalTitle = 'Match Draw';
+        let finalColor = 'var(--neon-yellow)';
+        let historyResult = 'Draw';
+
+        if (summary.winnerRole === myRole) {
+            finalTitle = 'You Won The Match!';
+            finalColor = 'var(--neon-green)';
+            playSound('win');
+            historyResult = 'Won';
+        } else if (summary.winnerRole !== 'draw') {
+            finalTitle = 'You Lost The Match';
+            finalColor = 'var(--neon-red)';
+            playSound('lose');
+            historyResult = 'Lost';
+        } else {
+            playSound('draw');
+        }
+
+        addGameHistory({
+            mode: 'Private Match',
+            matchName: summary.matchName || GameState.matchName,
+            result: historyResult,
+            score: `${summary.scores.host}-${summary.scores.guest}`,
+            totalMatches: summary.targetRounds || GameState.totalMatches
+        });
+
+        GameState.gameFinished = true;
+        elements.roundResultText.innerText = finalTitle;
+        elements.roundResultText.style.color = finalColor;
+        elements.roundResultSubtext.innerText = `${summary.matchName} | Final ${summary.scores.host}-${summary.scores.guest}`;
+        elements.btnNextRound.innerText = 'Rematch';
+        elements.btnQuit.innerText = 'Exit Match';
+        elements.resultOverlay.classList.remove('hidden');
+    });
+
+    socket.on('opponent_disconnected', () => {
+        alert('Your opponent disconnected. Match closed.');
+        sessionStorage.removeItem('sps_room_id');
+        sessionStorage.removeItem('sps_role');
+        window.location.href = 'index.html';
+    });
+
+    socket.on('room_error', ({ message }) => {
+        alert(message || 'Unable to continue this match.');
+        window.location.href = 'index.html';
+    });
+
+    elements.btnNextRound.addEventListener('click', () => {
+        playSound('click');
+
+        if (GameState.gameFinished) {
+            socket.emit('rematch', { roomId: GameState.roomId });
+            elements.instructionText.innerText = 'Waiting for rematch start...';
+            return;
+        }
+
+        elements.resultOverlay.classList.add('hidden');
+        elements.roundCounter.innerText = `Round ${GameState.round}`;
+        resetBoardUI(elements);
+    });
+
+    elements.btnQuit.addEventListener('click', () => {
+        playSound('click');
+        stopBackgroundMusic();
+        socket.emit('leave_room', { roomId: GameState.roomId });
+        sessionStorage.removeItem('sps_room_id');
+        sessionStorage.removeItem('sps_role');
+        window.location.href = 'index.html';
+    });
+}
+
+function applyMatchConfig(elements) {
+    const cfg = getMatchConfig();
+    GameState.matchName = cfg.matchName;
+    GameState.totalMatches = cfg.totalMatches;
+    GameState.currentGame = 1;
+    elements.roundCounter.innerText = `Game 1/${GameState.totalMatches}`;
+    elements.instructionText.innerText = `${GameState.matchName} - Make Your Move`;
+
+    window.addEventListener('sps:match-config-updated', () => {
+        const updated = getMatchConfig();
+        GameState.matchName = updated.matchName;
+        GameState.totalMatches = updated.totalMatches;
+        GameState.currentGame = 1;
+        elements.roundCounter.innerText = `Game 1/${GameState.totalMatches}`;
+        showNotification('Match settings updated for online mode.', 'success');
+    });
 }

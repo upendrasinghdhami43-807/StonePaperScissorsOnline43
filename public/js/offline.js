@@ -2,26 +2,36 @@
  * ========================================================
  * OFFLINE.JS - PLAYER VS CPU LOGIC
  * ========================================================
- * Handles the offline game mode, including 4 CPU difficulties:
- * 1. Easy: Sometimes intentionally picks the losing move.
- * 2. Normal: Pure 33% random chance.
- * 3. Hard: Analyzes your history to predict your next move.
- * 4. Impossible: Instantly counters whatever you pick.
+ * CPU levels:
+ * 1. basic    - mostly easy for player
+ * 2. medium   - balanced random
+ * 3. friendly - slightly favors player
+ * 4. hard     - predictive and stronger
  */
 
-import { playSound } from './app.js';
+import {
+    playSound,
+    playBackgroundMusic,
+    playWinSound,
+    showNotification,
+    setupMusicSelector,
+    stopBackgroundMusic,
+    getMatchConfig,
+    addGameHistory
+} from './app.js';
 
-// --- GAME STATE ---
 const GameState = {
     p1Score: 0,
     cpuScore: 0,
-    round: 1,
-    difficulty: 'normal',
-    playerHistory: { rock: 0, paper: 0, scissors: 0 }, // Used for Hard Mode AI
-    isPlaying: false
+    currentGame: 1,
+    totalMatches: 5,
+    matchName: 'Quick Match',
+    difficulty: 'medium',
+    playerHistory: { rock: 0, paper: 0, scissors: 0 },
+    isPlaying: false,
+    matchFinished: false
 };
 
-// --- DOM ELEMENTS ---
 const elements = {
     p1ScoreDisplay: document.getElementById('p1-score'),
     p2ScoreDisplay: document.getElementById('p2-score'),
@@ -37,140 +47,129 @@ const elements = {
     gameStatusArea: document.querySelector('.game-status')
 };
 
-// --- ICONS MAPPING ---
 const moveIcons = {
     rock: '<i class="fa-regular fa-hand-back-fist text-neon-blue"></i>',
     paper: '<i class="fa-regular fa-hand text-neon-yellow"></i>',
     scissors: '<i class="fa-regular fa-hand-scissors text-neon-red"></i>'
 };
 
-// --- INITIALIZATION ---
 document.addEventListener('DOMContentLoaded', () => {
-    // Only run this script if the user selected Offline mode
     if (localStorage.getItem('sps_mode') === 'offline') {
         initOfflineGame();
     }
 });
 
 function initOfflineGame() {
-    // 1. Update UI Text for Offline
-    document.getElementById('p2-name').innerText = "CPU";
-    document.getElementById('game-mode-badge').innerHTML = "🔵 Offline Mode";
-    document.getElementById('game-mode-badge').className = "badge badge-offline";
+    document.getElementById('p2-name').innerText = 'CPU';
+    document.getElementById('game-mode-badge').innerHTML = '🔵 Offline Mode';
+    document.getElementById('game-mode-badge').className = 'badge badge-offline';
 
-    // 2. Inject Difficulty Selector
+    applyMatchConfig();
     injectDifficultySelector();
 
-    // 3. Setup Event Listeners
-    elements.moveButtons.forEach(btn => {
+    playBackgroundMusic();
+    setupMusicSelector();
+
+    elements.moveButtons.forEach((btn) => {
         btn.addEventListener('click', (e) => {
-            if (GameState.isPlaying) return; // Prevent clicking while animating
+            if (GameState.isPlaying || GameState.matchFinished) return;
             const playerMove = e.currentTarget.getAttribute('data-move');
             handleRound(playerMove);
         });
     });
 
     elements.btnNextRound.addEventListener('click', resetBoardForNextRound);
-    
+
     elements.btnQuit.addEventListener('click', () => {
         playSound('click');
+        stopBackgroundMusic();
         window.location.href = 'index.html';
+    });
+
+    window.addEventListener('sps:match-config-updated', () => {
+        applyMatchConfig();
+        showNotification('Match settings updated for next game.', 'success');
     });
 }
 
-/**
- * ========================================================
- * CPU ARTIFICIAL INTELLIGENCE LOGIC
- * ========================================================
- */
+function applyMatchConfig() {
+    const cfg = getMatchConfig();
+    GameState.matchName = cfg.matchName;
+    GameState.totalMatches = cfg.totalMatches;
+    if (GameState.currentGame > GameState.totalMatches) {
+        GameState.currentGame = GameState.totalMatches;
+    }
+    elements.roundCounter.innerText = `Game ${GameState.currentGame}/${GameState.totalMatches}`;
+}
+
 function getComputerMove(playerMove) {
     const choices = ['rock', 'paper', 'scissors'];
-    
-    // Helper: Find winning move against a specific choice
+
     const getWinningMove = (move) => {
         if (move === 'rock') return 'paper';
         if (move === 'paper') return 'scissors';
         return 'rock';
     };
 
-    // Helper: Find losing move against a specific choice
     const getLosingMove = (move) => {
         if (move === 'rock') return 'scissors';
         if (move === 'paper') return 'rock';
         return 'paper';
     };
 
+    const randomMove = () => choices[Math.floor(Math.random() * choices.length)];
+
     switch (GameState.difficulty) {
-        case 'easy':
-            // 30% chance to intentionally pick the losing move, 70% random
-            if (Math.random() < 0.3) {
-                return getLosingMove(playerMove);
-            }
-            return choices[Math.floor(Math.random() * choices.length)];
-
-        case 'normal':
-            // 100% Pure Random
-            return choices[Math.floor(Math.random() * choices.length)];
-
-        case 'hard':
-            // AI analyzes player's most frequent move and counters it
+        case 'basic': {
+            const r = Math.random();
+            if (r < 0.7) return getLosingMove(playerMove);
+            if (r < 0.9) return randomMove();
+            return getWinningMove(playerMove);
+        }
+        case 'friendly': {
+            const r = Math.random();
+            if (r < 0.45) return getLosingMove(playerMove);
+            if (r < 0.8) return randomMove();
+            return getWinningMove(playerMove);
+        }
+        case 'medium':
+            return randomMove();
+        case 'hard': {
             let mostUsedMove = 'rock';
             let highestCount = 0;
-            
+
             for (const [move, count] of Object.entries(GameState.playerHistory)) {
                 if (count > highestCount) {
                     highestCount = count;
                     mostUsedMove = move;
                 }
             }
-            
-            // If we don't have enough data yet, fall back to random
-            if (highestCount < 2) {
-                return choices[Math.floor(Math.random() * choices.length)];
-            }
-            // Counter their most used move
-            return getWinningMove(mostUsedMove);
 
-        case 'impossible':
-            // Cheats: Instantly picks whatever beats the player's current move
-            return getWinningMove(playerMove);
-
+            if (highestCount < 2) return randomMove();
+            return Math.random() < 0.7 ? getWinningMove(mostUsedMove) : randomMove();
+        }
         default:
-            return choices[Math.floor(Math.random() * choices.length)];
+            return randomMove();
     }
 }
 
-/**
- * ========================================================
- * GAMEPLAY LOOP & UI UPDATES
- * ========================================================
- */
 function handleRound(playerMove) {
     GameState.isPlaying = true;
-    
-    // Update player history for Hard mode AI
-    GameState.playerHistory[playerMove]++;
+    GameState.playerHistory[playerMove] += 1;
 
-    // Show Player Move immediately
     elements.p1MoveDisplay.innerHTML = moveIcons[playerMove];
     elements.p1MoveDisplay.classList.add('pop-in');
     playSound('click');
 
-    // Simulate CPU "Thinking" time (0.8 seconds)
     elements.p2MoveDisplay.innerHTML = '<div class="loader"></div>';
-    
+
     setTimeout(() => {
-        // CPU makes its move
         const cpuMove = getComputerMove(playerMove);
-        
-        // Show CPU Move
         elements.p2MoveDisplay.innerHTML = moveIcons[cpuMove];
         elements.p2MoveDisplay.classList.add('pop-in');
 
-        // Determine Winner
         const result = determineWinner(playerMove, cpuMove);
         showResultOverlay(result, playerMove, cpuMove);
-        
     }, 800);
 }
 
@@ -187,80 +186,116 @@ function determineWinner(p1, p2) {
 }
 
 function showResultOverlay(result, p1Move, p2Move) {
-    // Wait a brief moment after showing the CPU move before popping up the overlay
     setTimeout(() => {
-        let title = "";
-        let subtext = `${p1Move.toUpperCase()} vs ${p2Move.toUpperCase()}`;
+        let title = '';
+        let subtext = `${GameState.matchName} | ${p1Move.toUpperCase()} vs ${p2Move.toUpperCase()}`;
 
         if (result === 'win') {
-            title = "You Win! 🎉";
-            GameState.p1Score++;
+            title = 'You Win!';
+            GameState.p1Score += 1;
             playSound('win');
-            elements.roundResultText.style.color = "var(--neon-green)";
+            playWinSound('matchWin');
+            elements.roundResultText.style.color = 'var(--neon-green)';
         } else if (result === 'lose') {
-            title = "CPU Wins! 🤖";
-            GameState.cpuScore++;
+            title = 'CPU Wins!';
+            GameState.cpuScore += 1;
             playSound('lose');
-            elements.roundResultText.style.color = "var(--neon-red)";
+            elements.roundResultText.style.color = 'var(--neon-red)';
         } else {
-            title = "It's a Draw! 🤝";
+            title = 'Draw!';
             playSound('draw');
-            elements.roundResultText.style.color = "var(--neon-yellow)";
+            elements.roundResultText.style.color = 'var(--neon-yellow)';
         }
 
-        // Update Scores
         elements.p1ScoreDisplay.innerText = GameState.p1Score;
         elements.p2ScoreDisplay.innerText = GameState.cpuScore;
 
-        // Populate and show overlay
+        if (GameState.currentGame >= GameState.totalMatches) {
+            finishMatch();
+            const finalTitle = getFinalTitle();
+            title = finalTitle;
+            subtext = `${GameState.matchName} | Final: ${GameState.p1Score}-${GameState.cpuScore}`;
+            elements.btnNextRound.innerText = 'Play Again';
+        }
+
         elements.roundResultText.innerText = title;
         elements.roundResultSubtext.innerText = subtext;
         elements.resultOverlay.classList.remove('hidden');
-        
-    }, 500);
+    }, 450);
+}
+
+function getFinalTitle() {
+    if (GameState.p1Score > GameState.cpuScore) return 'You Won The Match!';
+    if (GameState.p1Score < GameState.cpuScore) return 'CPU Won The Match';
+    return 'Match Draw';
+}
+
+function finishMatch() {
+    if (GameState.matchFinished) return;
+    GameState.matchFinished = true;
+
+    const didWin = GameState.p1Score > GameState.cpuScore;
+    const result = didWin ? 'Won' : GameState.p1Score < GameState.cpuScore ? 'Lost' : 'Draw';
+
+    if (didWin) {
+        playWinSound('gameWin');
+        showNotification(`Match won: ${GameState.matchName}`, 'success');
+    } else {
+        showNotification(`Match finished: ${result}`, 'warning');
+    }
+
+    addGameHistory({
+        mode: 'Offline CPU',
+        matchName: GameState.matchName,
+        result,
+        score: `${GameState.p1Score}-${GameState.cpuScore}`,
+        difficulty: GameState.difficulty,
+        totalMatches: GameState.totalMatches
+    });
 }
 
 function resetBoardForNextRound() {
     playSound('click');
-    GameState.isPlaying = false;
-    GameState.round++;
-    elements.roundCounter.innerText = `Round ${GameState.round}`;
-    
-    // Hide overlay
+
+    if (GameState.matchFinished) {
+        GameState.p1Score = 0;
+        GameState.cpuScore = 0;
+        GameState.currentGame = 1;
+        GameState.matchFinished = false;
+        GameState.playerHistory = { rock: 0, paper: 0, scissors: 0 };
+        elements.btnNextRound.innerText = 'Next Game';
+    } else {
+        GameState.currentGame += 1;
+    }
+
+    elements.roundCounter.innerText = `Game ${GameState.currentGame}/${GameState.totalMatches}`;
     elements.resultOverlay.classList.add('hidden');
-    
-    // Reset move displays to the pulsing animation
+
     elements.p1MoveDisplay.innerHTML = '<div class="waiting-pulse"></div>';
     elements.p2MoveDisplay.innerHTML = '<div class="waiting-pulse"></div>';
-    
-    // Remove animation classes so they can re-trigger next round
     elements.p1MoveDisplay.classList.remove('pop-in');
     elements.p2MoveDisplay.classList.remove('pop-in');
+
+    GameState.isPlaying = false;
 }
 
-/**
- * ========================================================
- * UI HELPER: INJECT DIFFICULTY SELECTOR
- * ========================================================
- */
 function injectDifficultySelector() {
     const selectHTML = `
-        <select id="difficulty-select" class="glass-select">
-            <option value="easy">Easy</option>
-            <option value="normal" selected>Normal</option>
-            <option value="hard">Hard (Predictive)</option>
-            <option value="impossible">Impossible</option>
+        <select id="difficulty-select" class="glass-select" title="CPU Level">
+            <option value="basic">Basic</option>
+            <option value="medium" selected>Medium</option>
+            <option value="friendly">Friendly</option>
+            <option value="hard">Hard</option>
         </select>
     `;
-    
-    // Insert right after the game-mode-badge
-    elements.gameStatusArea.insertAdjacentHTML('beforeend', selectHTML);
 
-    // Listen for changes
+    if (!document.getElementById('difficulty-select')) {
+        elements.gameStatusArea.insertAdjacentHTML('beforeend', selectHTML);
+    }
+
     document.getElementById('difficulty-select').addEventListener('change', (e) => {
         GameState.difficulty = e.target.value;
-        
-        // Reset history if they change difficulty so the AI starts fresh
-        GameState.playerHistory = { rock: 0, paper: 0, scissors: 0 }; 
+        GameState.playerHistory = { rock: 0, paper: 0, scissors: 0 };
+        showNotification(`Difficulty: ${e.target.value}`, 'success');
     });
 }

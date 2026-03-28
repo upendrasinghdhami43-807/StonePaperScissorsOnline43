@@ -35,6 +35,11 @@ const io = new Server(server, {
 const publicPath = path.join(__dirname, '../public');
 app.use(express.static(publicPath));
 
+// Direct invite links should open the setup/join experience.
+app.get('/match/:roomId', (req, res) => {
+    res.sendFile(path.join(publicPath, 'matchmaking.html'));
+});
+
 // Express 5 no longer accepts "*" in app.get, so use a terminal middleware fallback.
 app.use((req, res) => {
     res.sendFile(path.join(publicPath, 'index.html'));
